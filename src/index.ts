@@ -23,18 +23,30 @@
 
 import { CabalSpy, type CabalSpyOptions } from 'cabalspy';
 import { wrapFetchWithPayment, x402Client, decodePaymentResponseHeader } from '@x402/fetch';
-import { ExactSvmScheme } from '@x402/svm';
+import { ExactSvmScheme, SOLANA_MAINNET_CAIP2, SOLANA_DEVNET_CAIP2 } from '@x402/svm';
+import { ExactEvmScheme, toClientEvmSigner } from '@x402/evm';
 
 export const VERSION = '0.1.0';
 
-/** Solana networks the CabalSpy facilitator settles on. */
-export type SvmNetwork = 'solana' | 'solana-devnet';
+/** Networks CabalSpy accepts payment on. */
+export type Network = 'solana' | 'solana-devnet' | 'base' | 'polygon' | 'arbitrum';
 
-/** CAIP-2 identifiers. The template type is what x402Client.register expects. */
-const NETWORK_ID: Record<SvmNetwork, `${string}:${string}`> = {
-  solana: 'solana:mainnet',
-  'solana-devnet': 'solana:devnet',
+/**
+ * CAIP-2 identifiers, taken from the scheme packages where they publish them.
+ *
+ * Solana's is the chain's genesis hash, not the word "mainnet" — registering
+ * `solana:mainnet` looks right and silently never matches, because the server
+ * offers the genesis-hash form.
+ */
+const NETWORK_ID: Record<Network, `${string}:${string}`> = {
+  solana: SOLANA_MAINNET_CAIP2 as `${string}:${string}`,
+  'solana-devnet': SOLANA_DEVNET_CAIP2 as `${string}:${string}`,
+  base: 'eip155:8453',
+  polygon: 'eip155:137',
+  arbitrum: 'eip155:42161',
 };
+
+const EVM_NETWORKS: Network[] = ['base', 'polygon', 'arbitrum'];
 
 /** A record of one payment this process made. */
 export interface PaymentRecord {
@@ -66,13 +78,25 @@ export class SpendLimitError extends Error {
 export interface PaymentOptions {
   /**
    * Your Solana signer. Anything `@x402/svm` accepts — typically a
-   * `KeyPairSigner` from `@solana/kit`, or the signer your agent framework
-   * already holds.
+   * `KeyPairSigner` from `@solana/kit`. Omit it to pay on EVM only.
    */
-  signer: unknown;
+  signer?: unknown;
 
-  /** Default: `solana`. Use `solana-devnet` while testing; no real money moves. */
-  network?: SvmNetwork;
+  /**
+   * Your EVM signer, for Base, Polygon and Arbitrum. A viem account, or
+   * anything `@x402/evm` accepts. Omit it to pay on Solana only.
+   */
+  evmSigner?: unknown;
+
+  /**
+   * Which networks to be able to pay on. Defaults to every one CabalSpy accepts,
+   * filtered down to those you actually supplied a signer for.
+   *
+   * Registering more than one is worth it: the server offers all of them at
+   * once, and a client that can only pay on one chain is turned away whenever
+   * that chain is unavailable.
+   */
+  networks?: Network[];
 
   /**
    * Refuse any single call priced above this. Default `$0.10`.
@@ -190,16 +214,39 @@ export function createPaymentFetch(options: PaymentOptions): {
   fetch: typeof globalThis.fetch;
   tracker: SpendTracker;
 } {
-  const network = options.network ?? 'solana';
   const tracker = new SpendTracker(
     parseUsd(options.maxSpendPerCall ?? '$0.10'),
     parseUsd(options.maxSpendTotal ?? '$10.00'),
   );
 
-  const payer = new x402Client().register(
-    NETWORK_ID[network],
-    new ExactSvmScheme(options.signer as never, options.rpcUrl ? { rpcUrl: options.rpcUrl } : undefined),
-  );
+  const wanted =
+    options.networks ?? (['solana', 'base', 'polygon', 'arbitrum'] as Network[]);
+
+  const payer = new x402Client();
+  const registered: Network[] = [];
+
+  for (const network of wanted) {
+    const isEvm = EVM_NETWORKS.includes(network);
+    const signer = isEvm ? options.evmSigner : options.signer;
+    if (!signer) continue; // no signer for that family, so do not offer it
+    payer.register(
+      NETWORK_ID[network],
+      isEvm
+        ? new ExactEvmScheme(toClientEvmSigner(signer as never))
+        : new ExactSvmScheme(
+            signer as never,
+            options.rpcUrl ? { rpcUrl: options.rpcUrl } : undefined,
+          ),
+    );
+    registered.push(network);
+  }
+
+  if (registered.length === 0) {
+    throw new TypeError(
+      'No signer supplied. Pass `signer` for Solana, `evmSigner` for Base, ' +
+        'Polygon and Arbitrum, or both.',
+    );
+  }
 
   const base = globalThis.fetch.bind(globalThis);
   const paying = wrapFetchWithPayment(base, payer);
@@ -256,9 +303,10 @@ function readReceipt(response: Response, url: string): PaymentRecord {
 export function createClient(
   options: PaymentOptions & Omit<CabalSpyOptions, 'apiKey' | 'payments' | 'fetch'>,
 ): CabalSpy & { x402: SpendTracker } {
-  const { signer, network, maxSpendPerCall, maxSpendTotal, onPayment, rpcUrl, ...rest } = options;
+  const { signer, evmSigner, networks, maxSpendPerCall, maxSpendTotal, onPayment, rpcUrl, ...rest } =
+    options;
   const { fetch: paymentFetch, tracker } = createPaymentFetch({
-    signer, network, maxSpendPerCall, maxSpendTotal, onPayment, rpcUrl,
+    signer, evmSigner, networks, maxSpendPerCall, maxSpendTotal, onPayment, rpcUrl,
   });
 
   const client = new CabalSpy({ ...rest, payments: paymentFetch }) as CabalSpy & {
