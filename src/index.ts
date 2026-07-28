@@ -1,0 +1,272 @@
+/**
+ * cabalspy-x402 — pay-per-call access to the CabalSpy API.
+ *
+ * Lets an AI agent query labeled wallet data on Solana, Base, BNB Chain,
+ * Ethereum and Robinhood Chain by paying in USDC per request. No account, no
+ * signup, no API key — the agent's wallet is the credential.
+ *
+ *   import { createClient } from 'cabalspy-x402';
+ *
+ *   const cabalspy = createClient({ signer, maxSpendTotal: '$5.00' });
+ *   const wallet = await cabalspy.wallets.lookup('As7HjL7dzzv...');
+ *
+ * The returned object is a full `cabalspy` client: every endpoint, every type,
+ * every error class. The only difference is how it pays.
+ *
+ * ── WHY THE SPEND LIMITS EXIST ───────────────────────────────────────────────
+ * A funded wallet handed to an autonomous agent is a standing authorisation to
+ * spend. An agent in a retry loop against a paid endpoint will drain it, and the
+ * x402 client libraries do not cap this on their own. Both limits below are on
+ * by default for that reason: a caller has to opt into unbounded spending
+ * rather than discover it afterwards.
+ */
+
+import { CabalSpy, type CabalSpyOptions } from 'cabalspy';
+import { wrapFetchWithPayment, x402Client, decodePaymentResponseHeader } from '@x402/fetch';
+import { ExactSvmScheme } from '@x402/svm';
+
+export const VERSION = '0.1.0';
+
+/** Solana networks the CabalSpy facilitator settles on. */
+export type SvmNetwork = 'solana' | 'solana-devnet';
+
+/** CAIP-2 identifiers. The template type is what x402Client.register expects. */
+const NETWORK_ID: Record<SvmNetwork, `${string}:${string}`> = {
+  solana: 'solana:mainnet',
+  'solana-devnet': 'solana:devnet',
+};
+
+/** A record of one payment this process made. */
+export interface PaymentRecord {
+  /** ISO 8601, when the payment was made. */
+  at: string;
+  /** Amount in USD, as far as it could be read from the response. */
+  amountUsd: number | null;
+  /** Onchain transaction, when the server returned one. */
+  transaction: string | null;
+  network: string | null;
+  /** The URL that was paid for. */
+  url: string;
+}
+
+export class SpendLimitError extends Error {
+  readonly spentUsd: number;
+  readonly limitUsd: number;
+  readonly kind: 'per-call' | 'total';
+
+  constructor(kind: 'per-call' | 'total', spentUsd: number, limitUsd: number, message: string) {
+    super(message);
+    this.name = 'SpendLimitError';
+    this.kind = kind;
+    this.spentUsd = spentUsd;
+    this.limitUsd = limitUsd;
+  }
+}
+
+export interface PaymentOptions {
+  /**
+   * Your Solana signer. Anything `@x402/svm` accepts — typically a
+   * `KeyPairSigner` from `@solana/kit`, or the signer your agent framework
+   * already holds.
+   */
+  signer: unknown;
+
+  /** Default: `solana`. Use `solana-devnet` while testing; no real money moves. */
+  network?: SvmNetwork;
+
+  /**
+   * Refuse any single call priced above this. Default `$0.10`.
+   *
+   * Catches a misconfigured price or a server asking for far more than the
+   * published rate, before the wallet signs anything.
+   */
+  maxSpendPerCall?: string | number;
+
+  /**
+   * Refuse further calls once this much has been spent in this process.
+   * Default `$10.00`. Pass `Infinity` to disable, deliberately.
+   */
+  maxSpendTotal?: string | number;
+
+  /** Called after every successful payment. Useful for your own ledger. */
+  onPayment?: (record: PaymentRecord) => void;
+
+  /** Custom RPC endpoint for the signer's chain. */
+  rpcUrl?: string;
+}
+
+/** Parses `"$0.01"`, `"0.01"` or `0.01` into a number of dollars. */
+export function parseUsd(value: string | number): number {
+  if (typeof value === 'number') return value;
+  const cleaned = value.trim().replace(/^\$/, '').replace(/,/g, '');
+  const parsed = Number.parseFloat(cleaned);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new TypeError(`Not a usable amount: ${value}`);
+  }
+  return parsed;
+}
+
+/**
+ * Reads the price out of a 402 response without consuming it.
+ *
+ * The body is cloned first: a Response body can only be read once, and the
+ * payment layer still needs the original.
+ */
+async function priceOf(response: Response): Promise<number | null> {
+  try {
+    const body = await response.clone().json();
+    const accepts = body?.accepts;
+    if (!Array.isArray(accepts) || accepts.length === 0) return null;
+    const raw = accepts[0]?.maxAmountRequired ?? accepts[0]?.amount;
+    if (raw === undefined || raw === null) return null;
+    // Amounts arrive in base units; USDC has six decimals.
+    return Number(raw) / 1_000_000;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tracks spending and refuses to go over budget.
+ *
+ * Kept separate from the fetch wrapper so it can be inspected and tested on its
+ * own, and so a caller can read `spentUsd` at any time.
+ */
+export class SpendTracker {
+  spentUsd = 0;
+  readonly payments: PaymentRecord[] = [];
+
+  constructor(
+    readonly maxPerCallUsd: number,
+    readonly maxTotalUsd: number,
+  ) {}
+
+  /** Throws when a proposed payment would breach either limit. */
+  authorise(priceUsd: number | null, url: string): void {
+    if (priceUsd === null) return; // price unreadable; the limits cannot be applied
+    if (priceUsd > this.maxPerCallUsd) {
+      throw new SpendLimitError(
+        'per-call',
+        priceUsd,
+        this.maxPerCallUsd,
+        `${url} asks for $${priceUsd.toFixed(4)}, above the per-call limit of ` +
+          `$${this.maxPerCallUsd.toFixed(4)}. Raise maxSpendPerCall if that is expected.`,
+      );
+    }
+    if (this.spentUsd + priceUsd > this.maxTotalUsd) {
+      throw new SpendLimitError(
+        'total',
+        this.spentUsd,
+        this.maxTotalUsd,
+        `Paying $${priceUsd.toFixed(4)} would take total spend to ` +
+          `$${(this.spentUsd + priceUsd).toFixed(4)}, past the limit of ` +
+          `$${this.maxTotalUsd.toFixed(2)}. Raise maxSpendTotal or start a new client.`,
+      );
+    }
+  }
+
+  record(record: PaymentRecord): void {
+    this.payments.push(record);
+    if (record.amountUsd !== null) this.spentUsd += record.amountUsd;
+  }
+
+  /** What has been spent, and what is left. */
+  summary(): { calls: number; spentUsd: number; remainingUsd: number } {
+    return {
+      calls: this.payments.length,
+      spentUsd: Number(this.spentUsd.toFixed(6)),
+      remainingUsd: Number(Math.max(0, this.maxTotalUsd - this.spentUsd).toFixed(6)),
+    };
+  }
+}
+
+/**
+ * Builds a `fetch` that pays for 402 responses, within the given limits.
+ *
+ * Use this when you want the payment behaviour but not the CabalSpy client —
+ * for any other x402 endpoint, or to wire it into your own HTTP layer.
+ */
+export function createPaymentFetch(options: PaymentOptions): {
+  fetch: typeof globalThis.fetch;
+  tracker: SpendTracker;
+} {
+  const network = options.network ?? 'solana';
+  const tracker = new SpendTracker(
+    parseUsd(options.maxSpendPerCall ?? '$0.10'),
+    parseUsd(options.maxSpendTotal ?? '$10.00'),
+  );
+
+  const payer = new x402Client().register(
+    NETWORK_ID[network],
+    new ExactSvmScheme(options.signer as never, options.rpcUrl ? { rpcUrl: options.rpcUrl } : undefined),
+  );
+
+  const base = globalThis.fetch.bind(globalThis);
+  const paying = wrapFetchWithPayment(base, payer);
+
+  const guarded: typeof globalThis.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
+    // Ask first, without paying, so the price can be checked against the limits
+    // before the wallet is ever asked to sign.
+    const probe = await base(input as never, init as never);
+    if (probe.status !== 402) return probe;
+
+    tracker.authorise(await priceOf(probe), url);
+
+    const paid = await paying(input as never, init as never);
+    if (paid.ok) {
+      const record = readReceipt(paid, url);
+      tracker.record(record);
+      options.onPayment?.(record);
+    }
+    return paid;
+  };
+
+  return { fetch: guarded, tracker };
+}
+
+function readReceipt(response: Response, url: string): PaymentRecord {
+  let amountUsd: number | null = null;
+  let transaction: string | null = null;
+  let network: string | null = null;
+  try {
+    const header = response.headers.get('x-payment-response');
+    if (header) {
+      const decoded = decodePaymentResponseHeader(header) as Record<string, unknown>;
+      transaction = (decoded.transaction as string) ?? null;
+      network = (decoded.network as string) ?? null;
+      const amount = decoded.amount ?? (decoded as { value?: unknown }).value;
+      if (amount !== undefined && amount !== null) amountUsd = Number(amount) / 1_000_000;
+    }
+  } catch {
+    // A receipt that cannot be read must not fail the request: the data was
+    // delivered and the payment settled. It only means this record is thinner.
+  }
+  return { at: new Date().toISOString(), amountUsd, transaction, network, url };
+}
+
+/**
+ * A CabalSpy client that pays per call.
+ *
+ * Everything the `cabalspy` package offers, with an agent's wallet in place of
+ * an API key. Read `client.x402.summary()` at any point to see what has been
+ * spent.
+ */
+export function createClient(
+  options: PaymentOptions & Omit<CabalSpyOptions, 'apiKey' | 'payments' | 'fetch'>,
+): CabalSpy & { x402: SpendTracker } {
+  const { signer, network, maxSpendPerCall, maxSpendTotal, onPayment, rpcUrl, ...rest } = options;
+  const { fetch: paymentFetch, tracker } = createPaymentFetch({
+    signer, network, maxSpendPerCall, maxSpendTotal, onPayment, rpcUrl,
+  });
+
+  const client = new CabalSpy({ ...rest, payments: paymentFetch }) as CabalSpy & {
+    x402: SpendTracker;
+  };
+  client.x402 = tracker;
+  return client;
+}
+
+export { CabalSpy };
+export type { CabalSpyOptions };
