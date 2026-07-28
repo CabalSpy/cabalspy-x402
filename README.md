@@ -12,7 +12,8 @@ npm install cabalspy-x402
 import { createClient } from 'cabalspy-x402';
 
 const cabalspy = createClient({
-  signer,                        // your Solana signer
+  signer,                        // Solana signer
+  evmSigner,                     // Base, Polygon, Arbitrum — either or both
   maxSpendTotal: '$5.00',        // hard cap for this process
 });
 
@@ -50,10 +51,28 @@ try {
 
 Pass `maxSpendTotal: Infinity` to disable the cap — deliberately, not by accident.
 
+## Which chains you can pay on
+
+CabalSpy accepts payment on **Solana, Base, Polygon and Arbitrum**, and offers all of
+them in the same response. Register whichever you hold USDC on:
+
+```ts
+createClient({ signer })                    // Solana only
+createClient({ evmSigner })                 // Base, Polygon, Arbitrum
+createClient({ signer, evmSigner })         // all four, recommended
+createClient({ signer, networks: ['solana'] })   // restrict deliberately
+```
+
+Registering more than one is worth it. The server offers every chain at once, and a
+client that can only pay on one is turned away whenever that chain has a problem.
+
+The payment chain has nothing to do with the data: a question about a Base wallet can
+be paid for in Solana USDC.
+
 ## Testnet first
 
 ```ts
-const cabalspy = createClient({ signer, network: 'solana-devnet' });
+const cabalspy = createClient({ signer, networks: ['solana-devnet'] });
 ```
 
 No real money moves, and the whole flow is identical.
