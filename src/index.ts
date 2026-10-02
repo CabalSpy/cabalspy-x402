@@ -26,7 +26,7 @@ import { wrapFetchWithPayment, x402Client, decodePaymentResponseHeader } from '@
 import { ExactSvmScheme, SOLANA_MAINNET_CAIP2, SOLANA_DEVNET_CAIP2 } from '@x402/svm';
 import { ExactEvmScheme, toClientEvmSigner } from '@x402/evm';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 
 /** Networks CabalSpy accepts payment on. */
 export type Network = 'solana' | 'solana-devnet' | 'base' | 'polygon' | 'arbitrum';
