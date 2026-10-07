@@ -6,6 +6,8 @@ import {
   SpendTracker,
   SpendLimitError,
   createPaymentFetch,
+  readPrice,
+  readReceipt,
   VERSION,
 } from './dist/index.js';
 
@@ -47,6 +49,21 @@ const priced = (baseUnits) =>
     headers: { 'content-type': 'application/json' },
   });
 
+const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64');
+
+// What a v2 server sends: the terms only in the PAYMENT-REQUIRED header.
+const pricedV2 = (...baseUnits) =>
+  new Response('{}', {
+    status: 402,
+    headers: {
+      'content-type': 'application/json',
+      'payment-required': b64({
+        x402Version: 2,
+        accepts: baseUnits.map((amount) => ({ scheme: 'exact', amount: String(amount) })),
+      }),
+    },
+  });
+
 // ── price parsing ──────────────────────────────────────────────────────────
 await check('parseUsd reads "$0.01", "0.01" and 0.01', () => {
   assert.equal(parseUsd('$0.01'), 0.01);
@@ -86,9 +103,55 @@ await check('total limit refuses once the budget would be exceeded', () => {
   );
 });
 
-await check('an unreadable price does not trip the limits', () => {
+await check('an unreadable price is refused rather than paid blind', () => {
   const tracker = new SpendTracker(0.1, 10);
+  assert.throws(
+    () => tracker.authorise(null, 'https://api.example/v1/x'),
+    (err) => err instanceof SpendLimitError && err.kind === 'unpriced',
+  );
+});
+
+await check('an unreadable price is allowed only with both limits switched off', () => {
+  const tracker = new SpendTracker(Infinity, Infinity);
   assert.doesNotThrow(() => tracker.authorise(null, 'https://api.example/v1/x'));
+});
+
+// ── reading x402 v2 ────────────────────────────────────────────────────────
+await check('readPrice reads the v2 PAYMENT-REQUIRED header', async () => {
+  assert.equal(await readPrice(pricedV2(10_000)), 0.01);
+});
+
+await check('readPrice takes the highest offered amount across networks', async () => {
+  assert.equal(await readPrice(pricedV2(10_000, 250_000, 20_000)), 0.25);
+});
+
+await check('readPrice falls back to a v1 body', async () => {
+  assert.equal(await readPrice(priced(50_000)), 0.05);
+});
+
+await check('readPrice returns null when there is no price anywhere', async () => {
+  assert.equal(await readPrice(new Response('{}', { status: 402 })), null);
+});
+
+await check('readReceipt reads the v2 PAYMENT-RESPONSE header', () => {
+  const res = new Response('{}', {
+    headers: {
+      'payment-response': b64({ success: true, transaction: '0xabc', network: 'eip155:8453' }),
+    },
+  });
+  const record = readReceipt(res, 'u', 0.01);
+  assert.equal(record.transaction, '0xabc');
+  assert.equal(record.network, 'eip155:8453');
+  assert.equal(record.amountUsd, 0.01, 'v2 receipts carry no amount; the checked price counts');
+});
+
+await check('a v2 payment counts toward the total limit', () => {
+  const tracker = new SpendTracker(0.1, 0.015);
+  tracker.record(readReceipt(new Response('{}'), 'u', 0.01));
+  assert.throws(
+    () => tracker.authorise(0.01, 'https://api.example/v1/x'),
+    (err) => err instanceof SpendLimitError && err.kind === 'total',
+  );
 });
 
 await check('summary reports calls, spend and what is left', () => {
@@ -134,6 +197,24 @@ await check('a 402 priced above the limit is refused before the wallet signs', a
       );
       assert.equal(calls, 1, 'only the price probe went out');
       assert.equal(tracker.summary().spentUsd, 0);
+    },
+  );
+});
+
+await check('a v2 402 priced above the limit is refused before the wallet signs', async () => {
+  let calls = 0;
+  await withFetch(
+    async () => {
+      calls += 1;
+      return pricedV2(500_000);
+    },
+    async () => {
+      const { fetch } = createPaymentFetch({ signer: untouchedSigner, networks: ['solana'] });
+      await assert.rejects(
+        () => fetch('https://api.example/v1/paid'),
+        (err) => err instanceof SpendLimitError && err.kind === 'per-call',
+      );
+      assert.equal(calls, 1, 'only the price probe went out');
     },
   );
 });

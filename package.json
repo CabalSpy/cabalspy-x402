@@ -1,6 +1,6 @@
 {
   "name": "cabalspy-x402",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "x402 client for the CabalSpy KOL API \u2014 pay per request with USDC, no account or API key. AI agents query KOL, smart money and whale wallet data on Solana, Base, BNB Chain, Ethereum and Robinhood Chain and pay per call.",
   "keywords": [
     "x402",

@@ -37,7 +37,7 @@ So both limits are on unless you turn them off:
 | `maxSpendPerCall` | `$0.10` | refuses any single call priced above it |
 | `maxSpendTotal` | `$10.00` | refuses further calls once reached |
 
-The price is read from the 402 response and checked **before the wallet signs anything**. A server asking for more than expected is refused without spending a cent.
+The price is read from the 402 response (the x402 v2 `PAYMENT-REQUIRED` header, or a v1 body) and checked **before the wallet signs anything**. When several networks are offered, the highest price counts. A server asking for more than expected is refused without spending a cent, and so is one whose price cannot be read at all (`err.kind === 'unpriced'`).
 
 ```ts
 try {
@@ -49,7 +49,7 @@ try {
 }
 ```
 
-Pass `maxSpendTotal: Infinity` to disable the cap — deliberately, not by accident.
+Pass `maxSpendTotal: Infinity` to disable the cap — deliberately, not by accident. An unreadable price is only accepted when both limits are `Infinity`.
 
 ## Which chains you can pay on
 
@@ -69,13 +69,18 @@ client that can only pay on one is turned away whenever that chain has a problem
 The payment chain has nothing to do with the data: a question about a Base wallet can
 be paid for in Solana USDC.
 
-## Testnet first
+## Testnet
+
+`api.cabalspy.xyz` takes mainnet payments only, so a client restricted to
+`solana-devnet` finds no matching offer there. The option exists for testing
+`createPaymentFetch` against your own x402 endpoint:
 
 ```ts
-const cabalspy = createClient({ signer, networks: ['solana-devnet'] });
+const { fetch: pay } = createPaymentFetch({ signer, networks: ['solana-devnet'] });
 ```
 
-No real money moves, and the whole flow is identical.
+Against CabalSpy, start with a small `maxSpendTotal` instead — at $0.01 a call,
+`'$0.10'` buys ten requests.
 
 ## Just the fetch
 
@@ -137,7 +142,7 @@ Then you do not need this package. Use [`cabalspy`](https://www.npmjs.com/packag
 npm test
 ```
 
-Eleven checks covering price parsing, both spend limits, the price probe against a server that speaks 402, and pass-through of non-402 responses. No wallet, no chain.
+Nineteen checks covering price parsing, both spend limits, refusal of unpriced requests, x402 v2 headers (`PAYMENT-REQUIRED`, `PAYMENT-RESPONSE`) and v1 bodies, the price probe against a server that speaks 402, and pass-through of non-402 responses. No wallet, no chain.
 
 ## Related
 

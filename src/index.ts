@@ -26,7 +26,7 @@ import { wrapFetchWithPayment, x402Client, decodePaymentResponseHeader } from '@
 import { ExactSvmScheme, SOLANA_MAINNET_CAIP2, SOLANA_DEVNET_CAIP2 } from '@x402/svm';
 import { ExactEvmScheme, toClientEvmSigner } from '@x402/evm';
 
-export const VERSION = '0.1.1';
+export const VERSION = '0.2.0';
 
 /** Networks CabalSpy accepts payment on. */
 export type Network = 'solana' | 'solana-devnet' | 'base' | 'polygon' | 'arbitrum';
@@ -64,9 +64,15 @@ export interface PaymentRecord {
 export class SpendLimitError extends Error {
   readonly spentUsd: number;
   readonly limitUsd: number;
-  readonly kind: 'per-call' | 'total';
+  /** `unpriced`: the server asked for payment without a readable price. */
+  readonly kind: 'per-call' | 'total' | 'unpriced';
 
-  constructor(kind: 'per-call' | 'total', spentUsd: number, limitUsd: number, message: string) {
+  constructor(
+    kind: 'per-call' | 'total' | 'unpriced',
+    spentUsd: number,
+    limitUsd: number,
+    message: string,
+  ) {
     super(message);
     this.name = 'SpendLimitError';
     this.kind = kind;
@@ -130,21 +136,54 @@ export function parseUsd(value: string | number): number {
   return parsed;
 }
 
+/** Decodes a base64 JSON header, or returns null. */
+function decodeHeader(value: string | null): Record<string, unknown> | null {
+  if (!value) return null;
+  try {
+    return JSON.parse(atob(value.trim()));
+  } catch {
+    return null;
+  }
+}
+
+/** The highest amount any of the offered payment options asks for, in USD. */
+function highestAmount(accepts: unknown): number | null {
+  if (!Array.isArray(accepts) || accepts.length === 0) return null;
+  let highest: number | null = null;
+  for (const option of accepts) {
+    // v2 calls it `amount`, v1 `maxAmountRequired`; both are base units.
+    const raw = option?.amount ?? option?.maxAmountRequired;
+    const value = Number(raw);
+    if (raw === undefined || raw === null || !Number.isFinite(value)) continue;
+    // USDC has six decimals.
+    const usd = value / 1_000_000;
+    if (highest === null || usd > highest) highest = usd;
+  }
+  return highest;
+}
+
 /**
  * Reads the price out of a 402 response without consuming it.
+ *
+ * x402 v2 puts the terms in the base64 `PAYMENT-REQUIRED` header; v1 servers
+ * put them in the body. The header is checked first, the body second. Only
+ * reading the body made every v2 price unreadable, and an unreadable price used
+ * to mean no limit at all.
+ *
+ * The highest offered amount is used, not the first: the payment layer picks
+ * the network, and the limit has to hold whichever one it picks.
  *
  * The body is cloned first: a Response body can only be read once, and the
  * payment layer still needs the original.
  */
-async function priceOf(response: Response): Promise<number | null> {
+export async function readPrice(response: Response): Promise<number | null> {
+  const fromHeader = highestAmount(
+    decodeHeader(response.headers.get('payment-required'))?.accepts,
+  );
+  if (fromHeader !== null) return fromHeader;
   try {
     const body = await response.clone().json();
-    const accepts = body?.accepts;
-    if (!Array.isArray(accepts) || accepts.length === 0) return null;
-    const raw = accepts[0]?.maxAmountRequired ?? accepts[0]?.amount;
-    if (raw === undefined || raw === null) return null;
-    // Amounts arrive in base units; USDC has six decimals.
-    return Number(raw) / 1_000_000;
+    return highestAmount(body?.accepts);
   } catch {
     return null;
   }
@@ -167,7 +206,19 @@ export class SpendTracker {
 
   /** Throws when a proposed payment would breach either limit. */
   authorise(priceUsd: number | null, url: string): void {
-    if (priceUsd === null) return; // price unreadable; the limits cannot be applied
+    if (priceUsd === null) {
+      // A price that cannot be read is a price that cannot be checked. Signing
+      // anyway would let any server take any amount, so refuse, unless the
+      // caller has deliberately switched both limits off.
+      if (this.maxPerCallUsd === Infinity && this.maxTotalUsd === Infinity) return;
+      throw new SpendLimitError(
+        'unpriced',
+        this.spentUsd,
+        this.maxPerCallUsd,
+        `${url} asks for payment, but its price could not be read, so the spend ` +
+          `limits cannot be checked. Nothing was signed.`,
+      );
+    }
     if (priceUsd > this.maxPerCallUsd) {
       throw new SpendLimitError(
         'per-call',
@@ -259,11 +310,12 @@ export function createPaymentFetch(options: PaymentOptions): {
     const probe = await base(input as never, init as never);
     if (probe.status !== 402) return probe;
 
-    tracker.authorise(await priceOf(probe), url);
+    const price = await readPrice(probe);
+    tracker.authorise(price, url);
 
     const paid = await paying(input as never, init as never);
     if (paid.ok) {
-      const record = readReceipt(paid, url);
+      const record = readReceipt(paid, url, price);
       tracker.record(record);
       options.onPayment?.(record);
     }
@@ -273,12 +325,27 @@ export function createPaymentFetch(options: PaymentOptions): {
   return { fetch: guarded, tracker };
 }
 
-function readReceipt(response: Response, url: string): PaymentRecord {
+/**
+ * Builds the payment record from a paid response.
+ *
+ * x402 v2 servers send the receipt as `PAYMENT-RESPONSE`, v1 servers as
+ * `X-PAYMENT-RESPONSE`. Reading only the v1 name missed every v2 receipt, so
+ * no payment was ever counted and `maxSpendTotal` never tripped.
+ *
+ * v2 receipts carry no amount. The price checked before signing is what was
+ * paid, so it fills the gap; without it the total limit could not hold.
+ */
+export function readReceipt(
+  response: Response,
+  url: string,
+  priceUsd: number | null = null,
+): PaymentRecord {
   let amountUsd: number | null = null;
   let transaction: string | null = null;
   let network: string | null = null;
   try {
-    const header = response.headers.get('x-payment-response');
+    const header =
+      response.headers.get('payment-response') ?? response.headers.get('x-payment-response');
     if (header) {
       const decoded = decodePaymentResponseHeader(header) as Record<string, unknown>;
       transaction = (decoded.transaction as string) ?? null;
@@ -290,7 +357,7 @@ function readReceipt(response: Response, url: string): PaymentRecord {
     // A receipt that cannot be read must not fail the request: the data was
     // delivered and the payment settled. It only means this record is thinner.
   }
-  return { at: new Date().toISOString(), amountUsd, transaction, network, url };
+  return { at: new Date().toISOString(), amountUsd: amountUsd ?? priceUsd, transaction, network, url };
 }
 
 /**
