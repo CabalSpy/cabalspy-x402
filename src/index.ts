@@ -1,9 +1,10 @@
 /**
  * cabalspy-x402 — pay-per-call access to the CabalSpy API.
  *
- * Lets an AI agent query labeled wallet data on Solana, Base, BNB Chain,
- * Ethereum, Robinhood Chain and Elysium by paying in USDC per request. No account, no
- * signup, no API key — the agent's wallet is the credential.
+ * Lets an AI agent query labeled wallets on Solana, BNB Chain, Base, Ethereum,
+ * Robinhood Chain and Elysium, token deployers, signals and calls by paying in
+ * USDC per request. No account, no signup, no API key — the agent's wallet is
+ * the credential.
  *
  *   import { createClient } from 'cabalspy-x402';
  *
@@ -26,7 +27,7 @@ import { wrapFetchWithPayment, x402Client, decodePaymentResponseHeader } from '@
 import { ExactSvmScheme, SOLANA_MAINNET_CAIP2, SOLANA_DEVNET_CAIP2 } from '@x402/svm';
 import { ExactEvmScheme, toClientEvmSigner } from '@x402/evm';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.3.1';
 
 /** Networks CabalSpy accepts payment on. */
 export type Network = 'solana' | 'solana-devnet' | 'base' | 'polygon' | 'arbitrum';

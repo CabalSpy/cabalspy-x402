@@ -1,6 +1,6 @@
-# cabalspy-x402 — pay-per-call KOL data for AI agents
+# cabalspy-x402: pay-per-call wallet and token deployer data for AI agents
 
-x402 client for the **CabalSpy KOL API**. An AI agent pays in USDC per request and gets labeled wallet data on **Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium** — no account, no signup, no API key. The wallet is the credential.
+x402 client for the **CabalSpy API**. An AI agent pays $0.01 in USDC per request and gets data on 6,000+ labeled KOL, smart money and whale wallets on **Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium**, and on 380,000+ token deployers on five of them (not Elysium). No account, no signup, no API key. The wallet is the credential.
 
 ```bash
 npm install cabalspy-x402
@@ -116,8 +116,11 @@ createClient({
 | Was this launch bundled? | `bundle.get` — Solana only |
 | Who still holds this token? | `tokens.holders` |
 | Which wallets moved together? | `signals.list` |
+| Who created this token? | `tokens.deployer` |
+| How good is this deployer? | `deployers.profile` |
+| What did CabalSpy call today? | `calls.list` |
 
-More than 6,000 labeled wallets, sub-500ms from trade to stream. Full reference at [docs.cabalspy.xyz](https://docs.cabalspy.xyz).
+More than 6,000 labeled wallets, 380,000+ token deployers with 2.7M+ tracked launches, sub-500ms from trade to stream. Full reference at [docs.cabalspy.xyz](https://docs.cabalspy.xyz).
 
 ## Getting a signer
 
@@ -142,11 +145,11 @@ Then you do not need this package. Use [`cabalspy`](https://www.npmjs.com/packag
 npm test
 ```
 
-Nineteen checks covering price parsing, both spend limits, refusal of unpriced requests, x402 v2 headers (`PAYMENT-REQUIRED`, `PAYMENT-RESPONSE`) and v1 bodies, the price probe against a server that speaks 402, and pass-through of non-402 responses. No wallet, no chain.
+Twenty checks covering the methods of the client, price parsing, both spend limits, refusal of unpriced requests, x402 v2 headers (`PAYMENT-REQUIRED`, `PAYMENT-RESPONSE`) and v1 bodies, the price probe against a server that speaks 402, and pass-through of non-402 responses. No wallet, no chain.
 
 ## Related
 
-- [x402 for AI agents](https://www.cabalspy.xyz/x402/) on cabalspy.xyz · [KOL API](https://www.cabalspy.xyz/kol-api/) · [Smart Money API](https://www.cabalspy.xyz/smart-money-api/) · [use cases](https://www.cabalspy.xyz/use-cases/)
+- [x402 for AI agents](https://www.cabalspy.xyz/x402/) on cabalspy.xyz · [KOL API](https://www.cabalspy.xyz/kol-api/) · [Smart Money API](https://www.cabalspy.xyz/smart-money-api/) · [Deployer API](https://docs.cabalspy.xyz/deployer-profile) · [CabalSpy ID](https://docs.cabalspy.xyz/cabalspy-id/overview) · [use cases](https://www.cabalspy.xyz/use-cases/)
 - SDKs: [TypeScript](https://www.npmjs.com/package/cabalspy) · [Python](https://pypi.org/project/cabalspy/) · [Rust](https://crates.io/crates/cabalspy)
 - x402 clients (pay per request, no API key): [TypeScript](https://www.npmjs.com/package/cabalspy-x402) · [Python](https://pypi.org/project/cabalspy-x402/)
 - [MCP server](https://www.cabalspy.xyz/mcp/) — for Claude, Cursor and VS Code

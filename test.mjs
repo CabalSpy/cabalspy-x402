@@ -5,6 +5,7 @@ import {
   parseUsd,
   SpendTracker,
   SpendLimitError,
+  createClient,
   createPaymentFetch,
   readPrice,
   readReceipt,
@@ -217,6 +218,28 @@ await check('a v2 402 priced above the limit is refused before the wallet signs'
       assert.equal(calls, 1, 'only the price probe went out');
     },
   );
+});
+
+await check('the client has deployers, calls and elysium', async () => {
+  const urls = [];
+  await withFetch(
+    async (input) => {
+      urls.push(new URL(typeof input === 'string' ? input : (input.url ?? input)));
+      return new Response(JSON.stringify({ success: true, data: {}, meta: {} }), { status: 200 });
+    },
+    async () => {
+      const client = createClient({ signer: untouchedSigner, networks: ['solana'] });
+      await client.tokens.deployer({ blockchain: 'solana', mint: 'm' });
+      await client.deployers.profile({ blockchain: 'solana', address: 'w' });
+      await client.calls.list();
+      await client.wallets.leaderboard({ blockchain: 'elysium', type: 'kol', period: '7d' });
+    },
+  );
+  assert.deepEqual(
+    urls.map((u) => u.pathname),
+    ['/v1/tokens/deployer', '/v1/deployers/profile', '/v1/calls', '/v1/wallets/leaderboard'],
+  );
+  assert.equal(urls[3].searchParams.get('blockchain'), 'elysium');
 });
 
 assert.match(VERSION, /^\d+\.\d+\.\d+$/);
