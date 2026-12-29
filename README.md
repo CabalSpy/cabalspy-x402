@@ -1,6 +1,6 @@
 # cabalspy-x402 — pay-per-call KOL data for AI agents
 
-x402 client for the **CabalSpy KOL API**. An AI agent pays in USDC per request and gets labeled wallet data on **Solana, Base, BNB Chain, Ethereum and Robinhood Chain** — no account, no signup, no API key. The wallet is the credential.
+x402 client for the **CabalSpy KOL API**. An AI agent pays in USDC per request and gets labeled wallet data on **Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium** — no account, no signup, no API key. The wallet is the credential.
 
 ```bash
 npm install cabalspy-x402
@@ -134,7 +134,7 @@ Fund it with USDC on the network you selected. Gas is sponsored by the facilitat
 
 ## Prefer an API key?
 
-Then you do not need this package. Use [`cabalspy`](https://www.npmjs.com/package/cabalspy) directly with a key from [apidashboard.cabalspy.xyz](https://apidashboard.cabalspy.xyz/) — 1,000 requests free. Pay-per-call exists for agents that cannot sign up for anything.
+Then you do not need this package. Use [`cabalspy`](https://www.npmjs.com/package/cabalspy) directly with a key from [apidashboard.cabalspy.xyz](https://apidashboard.cabalspy.xyz/) — 1,000 requests free per month. Pay-per-call exists for agents that cannot sign up for anything.
 
 ## Tests
 
