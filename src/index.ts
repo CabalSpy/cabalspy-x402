@@ -2,7 +2,7 @@
  * cabalspy-x402 — pay-per-call access to the CabalSpy API.
  *
  * Lets an AI agent query labeled wallet data on Solana, Base, BNB Chain,
- * Ethereum and Robinhood Chain by paying in USDC per request. No account, no
+ * Ethereum, Robinhood Chain and Elysium by paying in USDC per request. No account, no
  * signup, no API key — the agent's wallet is the credential.
  *
  *   import { createClient } from 'cabalspy-x402';
