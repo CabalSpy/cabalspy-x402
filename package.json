@@ -1,7 +1,7 @@
 {
   "name": "cabalspy-x402",
-  "version": "0.3.2",
-  "description": "x402 client for the CabalSpy API: AI agents pay $0.01 in USDC per request, no account or API key. KOL, smart money, whale, token deployer, sniper and insider data in real time. 6,700+ labeled wallets on Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium, plus 546,000+ token deployers and 37,000+ snipers on five of them. Spend limits built in.",
+  "version": "0.3.3",
+  "description": "x402 client for the CabalSpy API: AI agents pay $0.01 in USDC per request, no API key. 6,700+ KOL, smart money and whale wallets, 546,000+ token deployers, 37,000+ snipers and insider data in real time. Spend limits built in.",
   "keywords": [
     "x402",
     "pay-per-call",
