@@ -1,6 +1,6 @@
-# cabalspy-x402: pay-per-call wallet and token deployer data for AI agents
+# CabalSpy x402 client for TypeScript: pay-per-request crypto wallet data for AI agents
 
-x402 client for the **CabalSpy API**. An AI agent pays $0.01 in USDC per request and gets data on 6,000+ labeled KOL, smart money and whale wallets on **Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium**, and on 380,000+ token deployers on five of them (not Elysium). No account, no signup, no API key. The wallet is the credential.
+**AI agents pay $0.01 in USDC per request and get on-chain wallet data. No account, no API key: the wallet is the credential.** This is the official x402 client for [CabalSpy](https://www.cabalspy.xyz/), the labeled wallet API: KOLs, smart money, whales, token deployers (devs), snipers and insiders on **Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium**.
 
 ```bash
 npm install cabalspy-x402
@@ -118,9 +118,12 @@ createClient({
 | Which wallets moved together? | `signals.list` |
 | Who created this token? | `tokens.deployer` |
 | How good is this deployer? | `deployers.profile` |
+| Who sniped this token, and do they still hold? | `tokens.snipers` |
+| Which snipers make the most money? | `snipers.leaderboard` |
+| How many insiders hold this token? | `tokens.stats` |
 | What did CabalSpy call today? | `calls.list` |
 
-More than 6,000 labeled wallets, 380,000+ token deployers with 2.7M+ tracked launches, sub-500ms from trade to stream. Full reference at [docs.cabalspy.xyz](https://docs.cabalspy.xyz).
+6,700+ labeled wallets, 546,000+ token deployers with 3.3M+ tracked launches, sub-500ms from trade to stream. Full reference at [docs.cabalspy.xyz](https://docs.cabalspy.xyz).
 
 ## Getting a signer
 
